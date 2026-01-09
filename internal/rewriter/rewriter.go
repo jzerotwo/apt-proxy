@@ -176,6 +176,8 @@ func RewriteRequestByMode(r *http.Request, rewriters *URLRewriters, mode int) {
 		unescapedQuery = queryRaw
 	}
 
+	log.Printf("DEBUG: rewriter.mirror = %+v", rewriter.mirror)
+	log.Printf("DEBUG: rewriter.mirror.Scheme = %q, Host = %q, Path = %q", rewriter.mirror.Scheme, rewriter.mirror.Host, rewriter.mirror.Path)
 	r.URL.Scheme = rewriter.mirror.Scheme
 	r.URL.Host = rewriter.mirror.Host
 	if mode == define.TYPE_LINUX_DISTROS_DEBIAN {

@@ -54,14 +54,41 @@ func CreatePackageStructRouter(cacheDir string) *PackageStruct {
 	mode := state.GetProxyMode()
 	rewriters = rewriter.CreateNewRewriters(mode)
 
-	return &PackageStruct{
+	// Create the PackageStruct that will hold our handlers
+	ps := &PackageStruct{
 		Rules:    rewriter.GetRewriteRulesByMode(mode),
 		CacheDir: cacheDir,
-		Handler: &httputil.ReverseProxy{
-			Director:  func(r *http.Request) {},
-			Transport: defaultTransport,
-		},
 	}
+
+	// Create the ReverseProxy with a Director that performs URL rewriting
+	ps.Handler = &httputil.ReverseProxy{
+		Director: func(r *http.Request) {
+			// The Director is responsible for modifying the request before it's sent upstream
+			// We need to perform URL rewriting here to set the proper scheme, host, and path
+			
+			// Find which distribution pattern matches this request
+			path := r.URL.Path
+			for pattern, rules := range hostPatternMap {
+				if pattern.MatchString(path) {
+					// Find the specific rule that matches
+					rule, match := rewriter.MatchingRule(path, rules)
+					if match && rule.Rewrite {
+						// Perform the URL rewriting
+						rewriter.RewriteRequestByMode(r, rewriters, rule.OS)
+						
+						if r.URL != nil && r.URL.Scheme != "" && r.URL.Host != "" {
+							// Update the Host header to match the rewritten URL
+							r.Host = r.URL.Host
+						}
+					}
+					break // Only match one pattern
+				}
+			}
+		},
+		Transport: defaultTransport,
+	}
+
+	return ps
 }
 
 // CreateRouter creates an http.Handler with orthodox routing using http.ServeMux.
@@ -137,36 +164,21 @@ func (ap *PackageStruct) handleExternalURLs(r *http.Request) *define.Rule {
 }
 
 // processMatchingRule processes a request that matches a distribution pattern.
-// It finds the specific caching rule, removes client cache control headers,
-// and rewrites the URL if necessary.
+// It finds the specific caching rule and removes client cache control headers.
+// Note: URL rewriting is now handled in the Director function, not here.
 func (ap *PackageStruct) processMatchingRule(r *http.Request, rules []define.Rule) *define.Rule {
 	rule, match := rewriter.MatchingRule(r.URL.Path, rules)
 	if !match {
 		return nil
 	}
 
+	// Remove client cache control headers
 	r.Header.Del("Cache-Control")
-	if rule.Rewrite {
-		ap.rewriteRequest(r, rule)
-	}
+	
+	// Note: We no longer call rewriteRequest here because URL rewriting
+	// is now handled in the Director function of the ReverseProxy
+	
 	return rule
-}
-
-// rewriteRequest rewrites the request URL to point to the configured mirror
-// for the distribution. This enables transparent proxying to different mirrors
-// while maintaining the original request path structure.
-func (ap *PackageStruct) rewriteRequest(r *http.Request, rule *define.Rule) {
-	if r.URL == nil {
-		log.Printf("Error: request URL is nil, cannot rewrite")
-		return
-	}
-	before := r.URL.String()
-	rewriter.RewriteRequestByMode(r, rewriters, rule.OS)
-
-	if r.URL != nil {
-		r.Host = r.URL.Host
-		log.Printf("Rewrote %q to %q", before, r.URL.String())
-	}
 }
 
 // WriteHeader implements http.ResponseWriter interface. It injects cache control
